@@ -26,7 +26,7 @@ show_usage() {
 必需选项:
     --ca-cert <路径>     CA证书路径
     --ca-key <路径>      CA密钥路径
-    --service <名称>     服务名称 (用于文件名和默认CN)
+    --service <名称>     服务名称 (用于文件名和默认CN，特殊字符会替换为下划线)
     --san <SAN列表>      Subject Alternative Names，多个SAN用逗号分隔
                          格式示例: DNS:test.example.com,IP:192.168.1.100
                          支持格式: DNS:xxx, IP:xxx, email:xxx, URI:xxx
@@ -36,7 +36,7 @@ show_usage() {
     --key-size <大小>     密钥大小 (默认: 2048)
     --valid-days <天数>   证书有效期 (默认: 365)
     
-证书主题自定义选项 (如不指定则使用默认值):
+证书主题自定义选项 (如不指定则不包含该字段):
     --country <代码>       国家代码 (如: CN, US)
     --state <名称>         州/省名称
     --locality <名称>      城市/地区名称
@@ -253,17 +253,19 @@ fi
 
 validate_ca_pair "$CA_CERT" "$CA_KEY"
 
+SAFE_SERVICE_NAME=$(echo "$SERVICE_NAME" | tr '/ ' '__')
+
 if [[ -z "$CERT_CN" ]]; then
     CERT_CN="$SERVICE_NAME"
 fi
 
 mkdir -p "$OUTPUT_DIR"
 
-SERVICE_KEY="$OUTPUT_DIR/${SERVICE_NAME}.key"
-SERVICE_CSR="$OUTPUT_DIR/${SERVICE_NAME}.csr"
-SERVICE_CRT="$OUTPUT_DIR/${SERVICE_NAME}.crt"
-SERVICE_PEM="$OUTPUT_DIR/${SERVICE_NAME}.pem"
-FULLCHAIN_PEM="$OUTPUT_DIR/${SERVICE_NAME}-fullchain.pem"
+SERVICE_KEY="$OUTPUT_DIR/${SAFE_SERVICE_NAME}.key"
+SERVICE_CSR="$OUTPUT_DIR/${SAFE_SERVICE_NAME}.csr"
+SERVICE_CRT="$OUTPUT_DIR/${SAFE_SERVICE_NAME}.crt"
+SERVICE_PEM="$OUTPUT_DIR/${SAFE_SERVICE_NAME}.pem"
+FULLCHAIN_PEM="$OUTPUT_DIR/${SAFE_SERVICE_NAME}-fullchain.pem"
 SERIAL_FILE="$OUTPUT_DIR/.serial"
 CERT_LOG="$OUTPUT_DIR/certificates.log"
 
@@ -286,27 +288,27 @@ echo "证书主题:"
 if [[ -n "$CERT_COUNTRY" ]]; then
     echo "  国家 (C):    $CERT_COUNTRY"
 else
-    echo "  国家 (C):    (未指定，将使用默认)"
+    echo "  国家 (C):    (未指定)"
 fi
 if [[ -n "$CERT_STATE" ]]; then
     echo "  州/省 (ST):  $CERT_STATE"
 else
-    echo "  州/省 (ST):  (未指定，将使用默认)"
+    echo "  州/省 (ST):  (未指定)"
 fi
 if [[ -n "$CERT_LOCALITY" ]]; then
     echo "  城市 (L):    $CERT_LOCALITY"
 else
-    echo "  城市 (L):    (未指定，将使用默认)"
+    echo "  城市 (L):    (未指定)"
 fi
 if [[ -n "$CERT_ORGANIZATION" ]]; then
     echo "  组织 (O):    $CERT_ORGANIZATION"
 else
-    echo "  组织 (O):    (未指定，将使用默认)"
+    echo "  组织 (O):    (未指定)"
 fi
 if [[ -n "$CERT_ORG_UNIT" ]]; then
     echo "  单位 (OU):   $CERT_ORG_UNIT"
 else
-    echo "  单位 (OU):   (未指定，将使用默认)"
+    echo "  单位 (OU):   (未指定)"
 fi
 echo "  通用名 (CN): $CERT_CN"
 echo "========================================"
@@ -396,12 +398,13 @@ log_info "正在记录证书信息"
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 CERT_SUBJECT=$(openssl x509 -in "$SERVICE_CRT" -noout -subject | sed 's/subject= //')
 CERT_SAN=$(openssl x509 -in "$SERVICE_CRT" -noout -ext subjectAltName 2>/dev/null || echo "N/A")
+CERT_SERIAL_DEC=$((16#$(openssl x509 -in "$SERVICE_CRT" -noout -serial | sed 's/serial=//')))
 
 cat >> "$CERT_LOG" << EOF
 =======================================
 签发时间: $TIMESTAMP
 服务名称: $SERVICE_NAME
-序列号:   $SERIAL
+序列号:   $CERT_SERIAL_DEC
 有效期:   $VALID_DAYS 天
 主题:     $CERT_SUBJECT
 SAN:      $CERT_SAN
@@ -418,7 +421,10 @@ log_info "证书签发完成！"
 echo "========================================"
 echo "证书信息"
 echo "========================================"
-openssl x509 -in "$SERVICE_CRT" -noout -subject -dates -serial -ext subjectAltName
+echo "subject: $CERT_SUBJECT"
+openssl x509 -in "$SERVICE_CRT" -noout -dates
+echo "serial (十进制): $CERT_SERIAL_DEC"
+openssl x509 -in "$SERVICE_CRT" -noout -ext subjectAltName
 echo "========================================"
 echo "输出文件:"
 echo "  私钥:   $SERVICE_KEY"
